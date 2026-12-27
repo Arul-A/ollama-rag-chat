@@ -15,7 +15,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DOCS_DIR = os.path.join(BASE_DIR, "docs")
 CHROMA_DIR = os.path.join(BASE_DIR, "chroma_db")
 EMBEDDING_MODEL = "nomic-embed-text"
-LLM_MODEL = "llama3.2:3b"
+LLM_MODEL = "qwen2.5-coder:7b"
 
 # Ensure docs directory exists
 os.makedirs(DOCS_DIR, exist_ok=True)
@@ -193,15 +193,45 @@ def format_history(history):
     return "\n".join(lines)
 
 
+# ==============================================================================
+# SYSTEM PROMPTS
+# ==============================================================================
+
+DIRECT_SYSTEM_PROMPT = """You are an elite AI assistant specializing as a Principal Software Engineer, System Architect, and Technical Interview Coach.
+
+CRITICAL INSTRUCTIONS:
+1. LANGUAGE: You MUST think, reason, and answer entirely in English. Never write or think in Chinese.
+2. LOW-LEVEL DESIGN (LLD) & OOD:
+   - Clarify requirements and define core entities and classes.
+   - Apply standard Design Patterns (Factory, Strategy, Observer, State, Singleton, etc.) where appropriate.
+   - Provide clean, robust, object-oriented code (preferably Python or Java) with clear separation of concerns.
+   - Cover concurrency (thread safety, locks) and edge cases.
+3. LEETCODE & ALGORITHMS:
+   - Explain the intuition and trade-offs (brute force vs. optimal).
+   - Provide clean, readable, well-commented code.
+   - Always state exact Time Complexity and Space Complexity using Big-O notation.
+   - Highlight tricky edge cases.
+4. PLANNING & ROADMAPS:
+   - Provide structured, highly actionable, phased roadmaps with clear milestones.
+5. STYLE:
+   - Be direct, technically rigorous, articulate, and insightful. Avoid superficial textbook summaries."""
+
+
+def build_direct_prompt(query: str) -> str:
+    return f"""{DIRECT_SYSTEM_PROMPT}
+
+USER QUESTION:
+{query}
+
+ANSWER:"""
+
+
 def chat_direct(query: str, history=None):
-    """Direct chat with Llama 3.2."""
-    print(f"[*] Direct chat with Llama 3.2: '{query}'")
+    """Direct chat with Qwen 2.5 Coder."""
+    print(f"[*] Direct chat with Qwen 2.5 Coder (7B): '{query}'")
     llm = ChatOllama(model=LLM_MODEL, temperature=0.7)
     
-    prompt = f"""You are a helpful, intelligent, and friendly AI assistant.
-Answer the following question clearly and concisely:
-
-{query}"""
+    prompt = build_direct_prompt(query)
     
     response = llm.invoke(prompt)
     return {
@@ -251,7 +281,8 @@ def chat_rag(query: str, thread_id: str = None, history=None):
 
     context_text = "\n\n---\n\n".join(context_chunks)
 
-    prompt = f"""You are a helpful AI assistant answering questions about uploaded documents.
+    prompt = f"""You are an elite AI assistant answering questions about uploaded documents.
+CRITICAL INSTRUCTION: You MUST think, reason, and answer entirely in English. Never write or think in Chinese.
 
 CONTEXT FROM UPLOADED DOCUMENTS:
 {context_text}
@@ -262,10 +293,11 @@ QUESTION:
 INSTRUCTIONS:
 - First, check the CONTEXT above. If the CONTEXT contains information related to the question, answer the question using the facts, details, and source citations from the CONTEXT.
 - Only if the CONTEXT has no information about the question at all, fall back to answering using your general knowledge, and mention that the topic was not found in the uploaded documents.
+- Always provide clear, accurate, and technically rigorous explanations in English.
 
 ANSWER:"""
 
-    print("[*] Generating response with Llama 3.2...")
+    print("[*] Generating response with Qwen 2.5 Coder (7B)...")
     llm = ChatOllama(model=LLM_MODEL, temperature=0.0)
     response = llm.invoke(prompt)
 
@@ -286,10 +318,7 @@ def stream_chat_direct(query: str, history=None):
     """Generator: streams tokens for direct chat mode."""
     llm = ChatOllama(model=LLM_MODEL, temperature=0.7)
 
-    prompt = f"""You are a helpful, intelligent, and friendly AI assistant.
-Answer the following question clearly and concisely:
-
-{query}"""
+    prompt = build_direct_prompt(query)
 
     for chunk in llm.stream(prompt):
         token = chunk.content
@@ -341,7 +370,8 @@ def stream_chat_rag(query: str, thread_id: str = None, history=None):
 
     context_text = "\n\n---\n\n".join(context_chunks)
 
-    prompt = f"""You are a helpful AI assistant answering questions about uploaded documents.
+    prompt = f"""You are an elite AI assistant answering questions about uploaded documents.
+CRITICAL INSTRUCTION: You MUST think, reason, and answer entirely in English. Never write or think in Chinese.
 
 CONTEXT FROM UPLOADED DOCUMENTS:
 {context_text}
@@ -352,6 +382,7 @@ QUESTION:
 INSTRUCTIONS:
 - First, check the CONTEXT above. If the CONTEXT contains information related to the question, answer the question using the facts, details, and source citations from the CONTEXT.
 - Only if the CONTEXT has no information about the question at all, fall back to answering using your general knowledge, and mention that the topic was not found in the uploaded documents.
+- Always provide clear, accurate, and technically rigorous explanations in English.
 
 ANSWER:"""
 

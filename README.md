@@ -82,8 +82,8 @@ Ensure the Ollama application is running, then pull the default embedding and la
 # 1. Pull the embedding model (Required for RAG)
 ollama pull nomic-embed-text
 
-# 2. Pull the language model (Default: Llama 3.2 3B)
-ollama pull llama3.2:3b
+# 2. Pull the language model (Default: Qwen 2.5 Coder 7B)
+ollama pull qwen2.5-coder:7b
 ```
 
 > **Tip for Higher RAM machines (16 GB+)**: You can pull larger models like `ollama pull llama3.1:8b` or `ollama pull deepseek-r1:8b`.
@@ -152,7 +152,7 @@ You can easily switch the models used by the application without changing any da
    ```python
    # Change these strings to match your Ollama models:
    EMBEDDING_MODEL = "nomic-embed-text"   # e.g., "bge-m3" or "all-minilm"
-   LLM_MODEL = "llama3.2:3b"             # e.g., "deepseek-r1:8b" or "mistral:7b"
+   LLM_MODEL = "qwen2.5-coder:7b"        # e.g., "deepseek-r1:8b" or "llama3.1:8b"
    ```
 
 3. **Restart your FastAPI backend** (`python main.py`). The system will automatically use the new models.

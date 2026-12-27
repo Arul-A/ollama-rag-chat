@@ -4,10 +4,10 @@ import Sidebar from "./components/Sidebar";
 
 // ── Starter prompts shown on the empty-state screen ──────────────────────────
 const directChatPrompts = [
-  "Write a Python script to scrape a webpage.",
-  "Explain how Docker containers work under the hood.",
-  "What are the SOLID principles in software engineering?",
-  "Give me 5 architectural tips for microservices.",
+  "Solve 3Sum in Python with optimal O(n²) time and explain edge cases.",
+  "Write an LRU Cache implementation with O(1) get and put.",
+  "What is the optimal approach for Longest Palindromic Substring?",
+  "Give me a step-by-step plan to prepare for FAANG system design.",
 ];
 
 const ragPrompts = [
@@ -392,7 +392,7 @@ export default function App() {
 
           <div className="text-xs text-zinc-400 hidden sm:flex items-center gap-2">
             <span>Model:</span>
-            <span className="text-zinc-200 font-mono font-medium">llama3.2:3b</span>
+            <span className="text-zinc-200 font-mono font-medium">qwen2.5-coder:7b</span>
           </div>
         </header>
 
@@ -405,11 +405,11 @@ export default function App() {
                 <span className="text-2xl">{mode === "chat" ? "💬" : "📄"}</span>
               </div>
               <h1 className="text-2xl font-semibold text-zinc-100 mb-2">
-                {mode === "chat" ? "Direct Chat with Llama 3.2" : "Document Q&A (RAG)"}
+                {mode === "chat" ? "Direct Chat with Qwen 2.5 Coder" : "Document Q&A (RAG)"}
               </h1>
               <p className="text-sm text-zinc-400 mb-6 max-w-md">
                 {mode === "chat"
-                  ? "Chat freely with the local model. All messages are stored in your local SQLite database."
+                  ? "Chat freely with Qwen 2.5 Coder (7B). Fast, accurate coding, LeetCode, and system design."
                   : documents.length > 0
                   ? `Chatting with ${documents[0].filename}${documents.length > 1 ? ` (+${documents.length - 1} more)` : ""}.`
                   : "Attach a document to this chat to ask questions with exact citations."}
@@ -575,7 +575,7 @@ export default function App() {
                   uploading
                     ? "Indexing document into this chat..."
                     : mode === "chat"
-                    ? "Message Llama 3.2 directly..."
+                    ? "Message Qwen 2.5 Coder directly..."
                     : documents.length > 0
                     ? `Ask about ${documents[0].filename}...`
                     : "Attach a document using 📎 or ask a question..."
