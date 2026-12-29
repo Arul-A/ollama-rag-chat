@@ -200,6 +200,7 @@ def handle_chat(request: ChatRequest):
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     thread_id = request.thread_id
+    history = []  # past messages of this thread, loaded before the new question is saved
 
     # If no thread_id provided, create a new thread with a title from the first question
     if not thread_id:
@@ -207,8 +208,8 @@ def handle_chat(request: ChatRequest):
         title = (user_query[:35] + "...") if len(user_query) > 35 else user_query
         db.create_thread(thread_id, title, request.mode)
     else:
-        existing_msgs = db.get_thread_messages(thread_id)
-        if len(existing_msgs) == 0:
+        history = db.get_thread_messages(thread_id)
+        if len(history) == 0:
             title = (user_query[:35] + "...") if len(user_query) > 35 else user_query
             db.update_thread_title(thread_id, title)
 
@@ -218,9 +219,9 @@ def handle_chat(request: ChatRequest):
     try:
         # 2. Generate response (scoped by thread_id)
         if request.mode == "chat":
-            result = chat_direct(user_query)
+            result = chat_direct(user_query, history=history)
         else:
-            result = chat_rag(user_query, thread_id=thread_id)
+            result = chat_rag(user_query, thread_id=thread_id, history=history)
 
         answer = result["answer"]
         sources = result.get("sources", [])
@@ -256,6 +257,7 @@ async def handle_chat_stream(request: ChatRequest):
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     thread_id = request.thread_id
+    history = []  # past messages of this thread, loaded before the new question is saved
 
     # Create or reuse a thread
     if not thread_id:
@@ -263,8 +265,8 @@ async def handle_chat_stream(request: ChatRequest):
         title = (user_query[:35] + "...") if len(user_query) > 35 else user_query
         db.create_thread(thread_id, title, request.mode)
     else:
-        existing_msgs = db.get_thread_messages(thread_id)
-        if len(existing_msgs) == 0:
+        history = db.get_thread_messages(thread_id)
+        if len(history) == 0:
             title = (user_query[:35] + "...") if len(user_query) > 35 else user_query
             db.update_thread_title(thread_id, title)
 
@@ -278,9 +280,9 @@ async def handle_chat_stream(request: ChatRequest):
 
         try:
             gen = (
-                stream_chat_direct(user_query)
+                stream_chat_direct(user_query, history=history)
                 if request.mode == "chat"
-                else stream_chat_rag(user_query, thread_id=thread_id)
+                else stream_chat_rag(user_query, thread_id=thread_id, history=history)
             )
 
             for event in gen:

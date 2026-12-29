@@ -17,6 +17,11 @@ CHROMA_DIR = os.path.join(BASE_DIR, "chroma_db")
 EMBEDDING_MODEL = "nomic-embed-text"
 LLM_MODEL = "qwen2.5-coder:7b"
 
+# Conversation memory. The model only "remembers" what is re-sent with each request,
+# so these two values control how far back a chat can recall.
+NUM_CTX = 8192              # Ollama context window (tokens): prompt + history + answer
+MAX_HISTORY_CHARS = 12000   # Budget for past messages (~3-4k tokens)
+
 # Ensure docs directory exists
 os.makedirs(DOCS_DIR, exist_ok=True)
 
@@ -181,16 +186,39 @@ def delete_thread_documents(thread_id: str):
         print(f"[!] Note on thread vector cleanup: {e}")
 
 
-def format_history(history):
-    """Formats the last few conversation turns for prompt memory context."""
-    if not history:
-        return ""
-    lines = []
-    # Take up to last 6 messages to preserve context without overflowing tokens
-    for msg in history[-6:]:
-        role = "User" if msg["role"] == "user" else "Assistant"
-        lines.append(f"{role}: {msg['content']}")
-    return "\n".join(lines)
+# UI-only text that is saved in chat history but should not be replayed to the model
+NO_DOCS_NOTICE = "*(Note: No document attached to this chat — answering from general knowledge)*\n\n"
+ATTACHMENT_PREFIX = "📎 Attached **"
+
+
+def trim_history(history):
+    """
+    Returns the most recent messages that fit in MAX_HISTORY_CHARS, oldest first,
+    as {"role", "content"} dicts ready for the chat model.
+    """
+    kept = []
+    used = 0
+    for msg in reversed(history or []):
+        content = msg["content"]
+        if msg["role"] == "assistant":
+            if content.startswith(ATTACHMENT_PREFIX):
+                continue
+            content = content.removeprefix(NO_DOCS_NOTICE)
+        if used + len(content) > MAX_HISTORY_CHARS:
+            break
+        used += len(content)
+        kept.append({"role": msg["role"], "content": content})
+    kept.reverse()
+    return kept
+
+
+def build_messages(system_prompt: str, query: str, history=None):
+    """Builds the full message list: system prompt + past turns + the new question."""
+    return [
+        {"role": "system", "content": system_prompt},
+        *trim_history(history),
+        {"role": "user", "content": query},
+    ]
 
 
 # ==============================================================================
@@ -214,26 +242,32 @@ CRITICAL INSTRUCTIONS:
 4. PLANNING & ROADMAPS:
    - Provide structured, highly actionable, phased roadmaps with clear milestones.
 5. STYLE:
-   - Be direct, technically rigorous, articulate, and insightful. Avoid superficial textbook summaries."""
+   - Be direct, technically rigorous, articulate, and insightful. Avoid superficial textbook summaries.
+6. CONVERSATION MEMORY:
+   - Earlier messages in this chat are included. Use them to resolve follow-up questions and to recall what the user told you (name, preferences, prior code)."""
 
 
-def build_direct_prompt(query: str) -> str:
-    return f"""{DIRECT_SYSTEM_PROMPT}
+RAG_SYSTEM_PROMPT = """You are an elite AI assistant answering questions about uploaded documents.
+CRITICAL INSTRUCTION: You MUST think, reason, and answer entirely in English. Never write or think in Chinese.
 
-USER QUESTION:
-{query}
+CONTEXT FROM UPLOADED DOCUMENTS:
+{context}
 
-ANSWER:"""
+INSTRUCTIONS:
+- First, check the CONTEXT above. If the CONTEXT contains information related to the question, answer the question using the facts, details, and source citations from the CONTEXT.
+- Earlier messages in this chat are included. Use them to resolve follow-up questions, and to answer questions about the conversation itself or what the user told you (such as their name).
+- Only if neither the CONTEXT nor the conversation has information about the question, fall back to answering using your general knowledge, and mention that the topic was not found in the uploaded documents.
+- Always provide clear, accurate, and technically rigorous explanations in English."""
 
 
 def chat_direct(query: str, history=None):
     """Direct chat with Qwen 2.5 Coder."""
     print(f"[*] Direct chat with Qwen 2.5 Coder (7B): '{query}'")
-    llm = ChatOllama(model=LLM_MODEL, temperature=0.7)
+    llm = ChatOllama(model=LLM_MODEL, temperature=0.7, num_ctx=NUM_CTX)
     
-    prompt = build_direct_prompt(query)
+    messages = build_messages(DIRECT_SYSTEM_PROMPT, query, history)
     
-    response = llm.invoke(prompt)
+    response = llm.invoke(messages)
     return {
         "answer": response.content,
         "sources": []
@@ -253,9 +287,9 @@ def chat_rag(query: str, thread_id: str = None, history=None):
 
     if total_vectors == 0:
         print(f"[*] No documents attached to thread {thread_id}, falling back to direct LLM response...")
-        direct_res = chat_direct(query)
+        direct_res = chat_direct(query, history=history)
         return {
-            "answer": f"*(Note: No document attached to this chat — answering from general knowledge)*\n\n" + direct_res["answer"],
+            "answer": NO_DOCS_NOTICE + direct_res["answer"],
             "sources": []
         }
 
@@ -281,25 +315,11 @@ def chat_rag(query: str, thread_id: str = None, history=None):
 
     context_text = "\n\n---\n\n".join(context_chunks)
 
-    prompt = f"""You are an elite AI assistant answering questions about uploaded documents.
-CRITICAL INSTRUCTION: You MUST think, reason, and answer entirely in English. Never write or think in Chinese.
-
-CONTEXT FROM UPLOADED DOCUMENTS:
-{context_text}
-
-QUESTION:
-{query}
-
-INSTRUCTIONS:
-- First, check the CONTEXT above. If the CONTEXT contains information related to the question, answer the question using the facts, details, and source citations from the CONTEXT.
-- Only if the CONTEXT has no information about the question at all, fall back to answering using your general knowledge, and mention that the topic was not found in the uploaded documents.
-- Always provide clear, accurate, and technically rigorous explanations in English.
-
-ANSWER:"""
+    messages = build_messages(RAG_SYSTEM_PROMPT.format(context=context_text), query, history)
 
     print("[*] Generating response with Qwen 2.5 Coder (7B)...")
-    llm = ChatOllama(model=LLM_MODEL, temperature=0.0)
-    response = llm.invoke(prompt)
+    llm = ChatOllama(model=LLM_MODEL, temperature=0.0, num_ctx=NUM_CTX)
+    response = llm.invoke(messages)
 
     return {
         "answer": response.content,
@@ -316,11 +336,11 @@ ANSWER:"""
 
 def stream_chat_direct(query: str, history=None):
     """Generator: streams tokens for direct chat mode."""
-    llm = ChatOllama(model=LLM_MODEL, temperature=0.7)
+    llm = ChatOllama(model=LLM_MODEL, temperature=0.7, num_ctx=NUM_CTX)
 
-    prompt = build_direct_prompt(query)
+    messages = build_messages(DIRECT_SYSTEM_PROMPT, query, history)
 
-    for chunk in llm.stream(prompt):
+    for chunk in llm.stream(messages):
         token = chunk.content
         if token:
             yield f"data: {json.dumps({'token': token})}\n\n"
@@ -342,9 +362,9 @@ def stream_chat_rag(query: str, thread_id: str = None, history=None):
 
     if total_vectors == 0:
         print(f"[*] No documents attached to thread {thread_id}, falling back to direct LLM stream...")
-        fallback_notice = json.dumps({"token": "*(Note: No document attached to this chat — answering from general knowledge)*\n\n"})
+        fallback_notice = json.dumps({"token": NO_DOCS_NOTICE})
         yield f"data: {fallback_notice}\n\n"
-        for chunk in stream_chat_direct(query):
+        for chunk in stream_chat_direct(query, history=history):
             yield chunk
         return
 
@@ -370,24 +390,10 @@ def stream_chat_rag(query: str, thread_id: str = None, history=None):
 
     context_text = "\n\n---\n\n".join(context_chunks)
 
-    prompt = f"""You are an elite AI assistant answering questions about uploaded documents.
-CRITICAL INSTRUCTION: You MUST think, reason, and answer entirely in English. Never write or think in Chinese.
+    messages = build_messages(RAG_SYSTEM_PROMPT.format(context=context_text), query, history)
 
-CONTEXT FROM UPLOADED DOCUMENTS:
-{context_text}
-
-QUESTION:
-{query}
-
-INSTRUCTIONS:
-- First, check the CONTEXT above. If the CONTEXT contains information related to the question, answer the question using the facts, details, and source citations from the CONTEXT.
-- Only if the CONTEXT has no information about the question at all, fall back to answering using your general knowledge, and mention that the topic was not found in the uploaded documents.
-- Always provide clear, accurate, and technically rigorous explanations in English.
-
-ANSWER:"""
-
-    llm = ChatOllama(model=LLM_MODEL, temperature=0.0)
-    for chunk in llm.stream(prompt):
+    llm = ChatOllama(model=LLM_MODEL, temperature=0.0, num_ctx=NUM_CTX)
+    for chunk in llm.stream(messages):
         token = chunk.content
         if token:
             yield f"data: {json.dumps({'token': token})}\n\n"
